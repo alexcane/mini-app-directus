@@ -110,7 +110,8 @@ section "Project"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   ok "Git repository (branch $branch)"
-  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  # Tracked files only, like make deploy (untracked files do not block a pull).
+  if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     if [ "$mode_env" = prod ]; then warn "Uncommitted changes"; hint "make deploy refuses to run with local changes"
     else info "Uncommitted changes"; fi
   fi

@@ -119,8 +119,9 @@ restore: ## Restore a dump: make restore f=backups/xxx.sql.gz
 	set -o pipefail; gunzip -c $(f) | $(DBC) sh -c 'mariadb -h"$$DB_HOST" -P"$$DB_PORT" -u"$$DB_USER" "$$DB_DATABASE"'
 	$(MAKE) restart
 
-deploy: ## Prod update: git pull, dump, new images, schema (y=1 skips the prompt)
+deploy: ## Prod update: check, git pull, dump, new images, schema (y=1 skips the prompt)
 	@case "$(COMPOSE_FILE)" in *compose.prod.yaml*) ;; *) echo "deploy is meant for a prod .env (COMPOSE_FILE=$(COMPOSE_FILE))."; exit 1;; esac
+	@$(MAKE) --no-print-directory check || { echo; echo "Deploy aborted by the preflight check: fix the ✗ items above. Nothing was changed."; exit 1; }
 	@git diff --quiet && git diff --cached --quiet || (echo "Uncommitted changes in this checkout, aborting." && exit 1)
 	@$(DC) ps --status running --services | grep -qx directus || (echo "Stack is not running: start it with 'make up' first." && exit 1)
 	git pull --ff-only

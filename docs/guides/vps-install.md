@@ -98,7 +98,8 @@ On your machine: change, `make snapshot` if the data model changed, commit, push
 cd /srv/my-app && make deploy
 ```
 
-It pulls, dumps, updates the images, shows the schema diff and asks before applying it
+It runs `make check` (and stops if anything fails), pulls, dumps, updates the images, shows the
+schema diff and asks before applying it
 (details in [Development cycle](../README.md#development-cycle-local--prod)).
 
 ## Backups

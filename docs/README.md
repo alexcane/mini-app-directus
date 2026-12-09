@@ -62,7 +62,7 @@ Run `make` to list them all.
 
 `make check` ([`scripts/check.sh`](../scripts/check.sh)) reads the host and the project and
 changes nothing. Run it before a first `make up`, on your machine or on the server; it exits
-with an error when something blocks.
+with an error when something blocks. `make deploy` runs it first and aborts on a failure.
 
 | Area | Checks |
 | --- | --- |
@@ -88,7 +88,9 @@ Never restore a local dump on a live prod.
 1. **Local**: change the data model in Directus, run `make snapshot`, commit `snapshots/schema.yaml`.
 2. **Push** to the remote.
 3. **Server**: `make deploy`, which
-   - refuses to run on a non-prod `.env`, with uncommitted changes, or with the stack down;
+   - refuses to run on a non-prod `.env`;
+   - runs `make check` and stops before changing anything if a check fails (warnings do not block);
+   - refuses to run with uncommitted changes to tracked files, or with the stack down;
    - runs `git pull --ff-only`;
    - takes a `make dump` (stops if the dump fails);
    - pulls the pinned images and recreates the containers (Directus runs its migrations on startup);
