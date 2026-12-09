@@ -1,6 +1,7 @@
 # mini-app-directus
 
 Starter pack: **Directus 12** (self-hosted) + **MariaDB 12.3 LTS**, driven by Docker Compose and a small Makefile.
+In prod, the database is either containerized or an existing MySQL/MariaDB server.
 
 ## Quick start (local)
 
@@ -19,20 +20,58 @@ Docker Compose reads it natively, so `make` and plain `docker compose` behave th
 
 | File | Role |
 | --- | --- |
-| `compose.yaml` | Base: services, pinned image versions, volumes, healthchecks. **No host port.** |
+| `compose.yaml` | Base: Directus (connects to `DB_HOST:DB_PORT`), the one-off `dbclient` SQL client, pinned versions. **No host port.** |
+| `compose.db.yaml` | Containerized MariaDB (volume, healthcheck) and Directus waiting for it. |
 | `compose.override.yaml` | Local: Directus on `127.0.0.1:${DIRECTUS_PORT}`, MariaDB on `127.0.0.1:${DB_PORT_HOST}`, extensions auto-reload, no cache. |
-| `compose.prod.yaml` | Prod: Directus on `127.0.0.1:${DIRECTUS_PORT}` for a host reverse proxy, MariaDB not published, cache on. |
+| `compose.prod.yaml` | Prod: Directus on `127.0.0.1:${DIRECTUS_PORT}` for a host reverse proxy, cache on. |
 
-`make env` shows the active layers, `make config` prints the merged config.
+| Mode | `COMPOSE_FILE` | Created by |
+| --- | --- | --- |
+| Local | `compose.yaml:compose.db.yaml:compose.override.yaml` | `make init` |
+| Prod, containerized DB | `compose.yaml:compose.db.yaml:compose.prod.yaml` | `make init env=prod` |
+| Prod, existing DB server | `compose.yaml:compose.prod.yaml` | `make init env=prod db=external` |
+
+`make env` shows the active mode, `make config` prints the merged config.
+`db-shell`, `dump` and `restore` go through the `dbclient` container, so they work the same in every mode.
 
 ### Deploy on a server (VPS, client infrastructure)
 
+**With a containerized database** (nothing else to install):
+
 ```bash
 git clone <repo> mon-projet && cd mon-projet
-make init env=prod   # prod .env: COMPOSE_FILE=compose.yaml:compose.prod.yaml, LOG_LEVEL=warn
-# edit .env: PUBLIC_URL=https://cms.example.com, ADMIN_EMAIL
+make init env=prod   # edit .env: PUBLIC_URL=https://cms.example.com, ADMIN_EMAIL
 make up
 ```
+
+**On an existing MySQL / MariaDB server** (dedicated database for Directus):
+
+```bash
+git clone <repo> mon-projet && cd mon-projet
+make init env=prod db=external
+# edit .env: PUBLIC_URL, ADMIN_EMAIL, DB_HOST, DB_PORT, DB_DATABASE, DB_USER
+#            (+ DB_PASSWORD if the user already exists on the server)
+make db-create       # asks the server admin password; creates the database and user if missing
+make up
+```
+
+`make db-create` (script: `scripts/db-create.sh`):
+- connects as `admin=root` by default (`make db-create admin=dba`); the admin password is typed, never stored;
+- creates the database (`utf8mb4`, server default collation) and the user `DB_USER@'%'`
+  (`user_host=10.0.%` to restrict it) with `DB_PASSWORD`, then grants it all privileges on that database;
+- leaves an existing database or user untouched (an existing user keeps its password) and is safe to rerun;
+- checks at the end that Directus can connect with the `.env` credentials.
+
+Without admin access on the server, ask the DBA for a database and a user with all privileges
+on it (Directus creates about 30 `directus_*` tables and runs migrations on upgrades), then skip `db-create`.
+
+Notes on the existing server:
+- **Server on the Docker host itself**: use `DB_HOST=host.docker.internal`. MySQL/MariaDB must listen
+  on the Docker bridge (e.g. `bind-address = 0.0.0.0` + firewall), not only on `127.0.0.1`,
+  and the user host must allow the Docker network (`%` or `172.%`).
+- **Remote server**: the connection is not encrypted (no `DB_SSL__*` set); keep it on a private network,
+  or add Directus `DB_SSL__*` variables.
+- Tested with MariaDB 12.3 and MySQL 8.4.
 
 Then point the reverse proxy (HTTPS) to `127.0.0.1:${DIRECTUS_PORT}`. With nginx:
 
@@ -52,8 +91,8 @@ location / {
 With a reverse proxy running in Docker (Traefik, Caddy...), remove `ports` from
 `compose.prod.yaml` and attach `directus` to the proxy's network instead.
 
-The database is never published in prod: connect over SSH and use `make db-shell`
-or `make dump`.
+The containerized database is never published in prod: connect over SSH and use
+`make db-shell` or `make dump`.
 
 ## Development cycle (local → prod)
 
@@ -90,23 +129,25 @@ Run `make` to list them all.
 
 | Command | What it does |
 | --- | --- |
-| `make init` / `make init env=prod` | Create `.env` (local / prod) with random secrets |
+| `make init [env=prod] [db=external]` | Create `.env` with random secrets for the chosen mode |
 | `make up` / `make down` | Start / stop (data is kept) |
 | `make restart` | Recreate Directus after editing `.env` |
 | `make env` / `make config` | Active environment / merged Compose config |
 | `make logs` / `make logs s=database` | Follow logs |
-| `make shell` / `make db-shell` | Shell in Directus / MariaDB client |
+| `make shell` / `make db-shell` | Shell in Directus / SQL client as the app user |
+| `make db-create [admin=…]` | Existing DB server: create the database and user if missing |
 | `make snapshot` / `make schema-diff` / `make schema-apply` | Export / preview / apply the data model (`snapshots/schema.yaml`) |
 | `make deploy` | Prod update in one command (see above) |
 | `make dump` / `make restore f=…` | Database backup / restore (`backups/`) |
 | `make update` | Pull images pinned in `compose.yaml` and recreate |
 | `make new name=… [port=…]` | Duplicate this project (see below) |
-| `make reset` | **Deletes** the database volume and uploads |
+| `make reset` | **Deletes** uploads and the containerized DB volume (an existing DB server is not touched) |
 
 ## Layout
 
 ```
-compose.yaml            # base services + pinned image versions
+compose.yaml            # base: directus + dbclient, pinned image versions
+compose.db.yaml         # containerized MariaDB layer
 compose.override.yaml   # local layer
 compose.prod.yaml       # prod layer
 .env.example            # template, copied to .env by `make init`
@@ -114,6 +155,7 @@ extensions/             # custom Directus extensions
 snapshots/              # schema snapshots, meant to be committed
 uploads/                # uploaded files (git-ignored)
 backups/                # SQL dumps (git-ignored)
+scripts/db-create.sh    # used by `make db-create`
 ```
 
 ## Start a new project from this one

@@ -3,20 +3,29 @@ SHELL := /bin/bash
 
 DC := docker compose
 CLI := $(DC) exec -T directus node /directus/cli.js
+# One-off SQL client container (see compose.yaml), same for both DB modes.
+DBC_RUN := $(DC) run --rm --no-deps -T
+DBC := $(DBC_RUN) dbclient
 SNAPSHOT ?= snapshots/schema.yaml
+# Evaluated once, so the file written and the file announced are the same.
 DUMP ?= backups/$(shell date +%Y%m%d-%H%M%S).sql.gz
+DUMP := $(DUMP)
 
 -include .env
 
+# Containerized DB when compose.db.yaml is loaded, otherwise an existing DB server.
+DB_IN_DOCKER := $(findstring compose.db.yaml,$(COMPOSE_FILE))
+
 .PHONY: help init env config up down restart ps logs pull update shell db-shell \
-        snapshot schema-diff schema-apply dump restore deploy new reset open
+        db-create snapshot schema-diff schema-apply dump restore deploy new reset open
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-init: ## Create .env with random secrets (env=prod for a server; no-op if .env exists)
+init: ## Create .env with random secrets: [env=prod] [db=external] (no-op if .env exists)
 	@if [ -f .env ]; then echo ".env already exists, skipping."; exit 0; fi; \
 	case "$(env)" in local|"") ;; prod) ;; *) echo "Unknown env '$(env)' (local|prod)."; exit 1;; esac; \
+	case "$(db)" in container|"") ;; external) [ "$(env)" = "prod" ] || { echo "db=external needs env=prod (local always uses the containerized DB)."; exit 1; } ;; *) echo "Unknown db '$(db)' (container|external)."; exit 1;; esac; \
 	cp .env.example .env; \
 	sed -i.bak \
 	  -e "s|^SECRET=.*|SECRET=$$(openssl rand -hex 32)|" \
@@ -24,19 +33,30 @@ init: ## Create .env with random secrets (env=prod for a server; no-op if .env e
 	  -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$$(openssl rand -hex 16)|" \
 	  -e "s|^DB_ROOT_PASSWORD=.*|DB_ROOT_PASSWORD=$$(openssl rand -hex 16)|" \
 	  .env; \
-	if [ "$(env)" = "prod" ]; then \
+	if [ "$(env)" = "prod" ] && [ "$(db)" = "external" ]; then \
 	  sed -i.bak \
 	    -e "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml:compose.prod.yaml|" \
 	    -e "s|^LOG_LEVEL=.*|LOG_LEVEL=warn|" \
+	    -e "s|^DB_HOST=.*|DB_HOST=change-me|" \
+	    -e "/^# Containerized DB only./d" -e "/^DB_ROOT_PASSWORD=/d" \
 	    .env; \
-	  echo "Prod .env created. Set PUBLIC_URL and ADMIN_EMAIL in .env before 'make up'."; \
+	  echo "Prod .env created for an existing DB server. In .env, set PUBLIC_URL, ADMIN_EMAIL,"; \
+	  echo "DB_HOST / DB_PORT / DB_DATABASE / DB_USER (and DB_PASSWORD if the user already exists),"; \
+	  echo "then 'make db-create' (creates the database and user if missing) and 'make up'."; \
+	elif [ "$(env)" = "prod" ]; then \
+	  sed -i.bak \
+	    -e "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml:compose.db.yaml:compose.prod.yaml|" \
+	    -e "s|^LOG_LEVEL=.*|LOG_LEVEL=warn|" \
+	    .env; \
+	  echo "Prod .env created (containerized DB). Set PUBLIC_URL and ADMIN_EMAIL in .env before 'make up'."; \
 	else \
 	  echo "Local .env created. Admin credentials are in .env (ADMIN_EMAIL / ADMIN_PASSWORD)."; \
 	fi; \
 	rm -f .env.bak
 
-env: ## Show which environment (Compose files) this .env selects
+env: ## Show which environment and DB mode this .env selects
 	@echo "COMPOSE_FILE=$(COMPOSE_FILE)"
+	@echo "Database: $(if $(DB_IN_DOCKER),containerized (MariaDB in Docker),existing server $(DB_HOST):$(DB_PORT)) / $(DB_DATABASE)"
 
 config: ## Print the merged Compose config actually used
 	$(DC) config
@@ -66,8 +86,13 @@ update: pull ## Pull images and recreate containers (after bumping versions in c
 shell: ## Open a shell in the Directus container
 	$(DC) exec directus sh
 
-db-shell: ## Open a MariaDB client as the app user
-	$(DC) exec database sh -c 'mariadb -u"$$MARIADB_USER" -p"$$MARIADB_PASSWORD" "$$MARIADB_DATABASE"'
+db-shell: ## Open a SQL client as the app user (containerized DB or existing server)
+	$(DC) run --rm --no-deps dbclient sh -c 'mariadb -h"$$DB_HOST" -P"$$DB_PORT" -u"$$DB_USER" "$$DB_DATABASE"'
+
+db-create: ## Existing DB server: create database and user if missing [admin=root] [user_host=%]
+	@if [ -n "$(DB_IN_DOCKER)" ]; then echo "The containerized DB creates its database and user itself: nothing to do."; exit 0; fi; \
+	read -s -p "Password of '$(or $(admin),root)' on $(DB_HOST):$(DB_PORT): " pw; echo; \
+	MYSQL_PWD="$$pw" $(DBC_RUN) -e MYSQL_PWD -e ADMIN_USER="$(or $(admin),root)" -e DB_USER_HOST="$(or $(user_host),%)" dbclient sh -s < scripts/db-create.sh
 
 snapshot: ## Export the data model to $(SNAPSHOT)
 	$(CLI) schema snapshot --yes /directus/$(SNAPSHOT)
@@ -82,18 +107,19 @@ schema-apply: ## Apply $(SNAPSHOT) to the database, then restart Directus
 
 dump: ## Dump the database to backups/ (gzipped)
 	@mkdir -p backups
-	$(DC) exec -T database sh -c 'mariadb-dump -uroot -p"$$MARIADB_ROOT_PASSWORD" --single-transaction --routines "$$MARIADB_DATABASE"' | gzip > $(DUMP)
+	set -o pipefail; $(DBC) sh -c 'mariadb-dump -h"$$DB_HOST" -P"$$DB_PORT" -u"$$DB_USER" --single-transaction --no-tablespaces "$$DB_DATABASE"' | gzip > $(DUMP) \
+	  || { rm -f $(DUMP); echo "Dump failed."; exit 1; }
 	@echo "Dump written to $(DUMP)"
 
 restore: ## Restore a dump: make restore f=backups/xxx.sql.gz
 	@test -n "$(f)" || (echo "Usage: make restore f=backups/xxx.sql.gz" && exit 1)
-	gunzip -c $(f) | $(DC) exec -T database sh -c 'mariadb -uroot -p"$$MARIADB_ROOT_PASSWORD" "$$MARIADB_DATABASE"'
+	set -o pipefail; gunzip -c $(f) | $(DBC) sh -c 'mariadb -h"$$DB_HOST" -P"$$DB_PORT" -u"$$DB_USER" "$$DB_DATABASE"'
 	$(MAKE) restart
 
 deploy: ## Prod update: git pull, dump, new images, schema (y=1 skips the prompt)
 	@case "$(COMPOSE_FILE)" in *compose.prod.yaml*) ;; *) echo "deploy is meant for a prod .env (COMPOSE_FILE=$(COMPOSE_FILE))."; exit 1;; esac
 	@git diff --quiet && git diff --cached --quiet || (echo "Uncommitted changes in this checkout, aborting." && exit 1)
-	@$(DC) ps --status running --services | grep -qx database || (echo "Stack is not running: start it with 'make up' first." && exit 1)
+	@$(DC) ps --status running --services | grep -qx directus || (echo "Stack is not running: start it with 'make up' first." && exit 1)
 	git pull --ff-only
 	$(MAKE) dump
 	$(MAKE) update
@@ -138,8 +164,9 @@ new: ## Duplicate this project: make new name=my-app [port=8056] [dir=..]
 	echo "Created $$dest (COMPOSE_PROJECT_NAME=$$name$${port:+, Directus on port $$port, MariaDB on $$db_port})."; \
 	echo "Next: cd $$dest && make init && make up"
 
-reset: ## DANGER: delete containers, database volume and uploads
-	@read -p "This deletes the database and uploads of $(COMPOSE_PROJECT_NAME). Type 'yes': " ok; \
+reset: ## DANGER: delete containers, uploads and the containerized DB volume
+	@echo "$(if $(DB_IN_DOCKER),This deletes the containerized database and the uploads of $(COMPOSE_PROJECT_NAME).,This deletes the uploads of $(COMPOSE_PROJECT_NAME). The database on $(DB_HOST) is NOT touched.)"; \
+	read -p "Type 'yes' to continue: " ok; \
 	[ "$$ok" = "yes" ] || (echo "Aborted." && exit 1)
 	$(DC) down -v
 	find uploads -mindepth 1 ! -name .gitkeep -delete

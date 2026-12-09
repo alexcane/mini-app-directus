@@ -1,0 +1,32 @@
+# Containerized MariaDB. Include it in COMPOSE_FILE to run the database in Docker
+# (always in local; in prod when there is no existing DB server to connect to).
+services:
+  database:
+    image: mariadb:12.3
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_DATABASE}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    # Match MariaDB's utf8mb4 default (character_set_collations), which Directus
+    # uses when creating tables: the database and its tables share one collation.
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_uca1400_ai_ci
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  directus:
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  db_data:
