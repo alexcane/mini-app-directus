@@ -1,0 +1,17 @@
+# Production (VPS, client infrastructure). Loaded on top of compose.yaml when
+# COMPOSE_FILE=compose.yaml:compose.prod.yaml in the server's .env.
+#
+# The database publishes no port: reach it with `make db-shell` or an SSH tunnel.
+# Directus is published on 127.0.0.1 only, for a reverse proxy running on the host
+# (nginx, Caddy...) that terminates HTTPS and forwards to 127.0.0.1:${DIRECTUS_PORT}.
+# With a reverse proxy running in Docker (Traefik...), remove `ports` and attach
+# the directus service to the proxy's network instead.
+services:
+  directus:
+    ports:
+      - "127.0.0.1:${DIRECTUS_PORT:-8055}:8055"
+    environment:
+      CACHE_ENABLED: "true"
+      CACHE_STORE: memory
+      CACHE_AUTO_PURGE: "true"
+      EXTENSIONS_AUTO_RELOAD: "false"

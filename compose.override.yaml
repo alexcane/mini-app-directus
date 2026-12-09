@@ -1,0 +1,14 @@
+# Local development. Loaded on top of compose.yaml when
+# COMPOSE_FILE=compose.yaml:compose.override.yaml (the default in .env.example).
+services:
+  database:
+    ports:
+      # For PhpStorm / any SQL client on this machine.
+      - "127.0.0.1:${DB_PORT_HOST:-3306}:3306"
+
+  directus:
+    ports:
+      - "127.0.0.1:${DIRECTUS_PORT:-8055}:8055"
+    environment:
+      CACHE_ENABLED: "false"
+      EXTENSIONS_AUTO_RELOAD: "true"

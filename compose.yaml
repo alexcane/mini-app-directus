@@ -1,3 +1,6 @@
+# Base stack, shared by every environment. Publishes no host port:
+# ports and environment specifics live in compose.override.yaml (local)
+# and compose.prod.yaml (prod), selected by COMPOSE_FILE in .env.
 name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
 
 services:
@@ -14,8 +17,6 @@ services:
       - --collation-server=utf8mb4_unicode_ci
     volumes:
       - db_data:/var/lib/mysql
-    ports:
-      - "127.0.0.1:${DB_PORT_HOST:-3306}:3306"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
@@ -29,8 +30,6 @@ services:
     depends_on:
       database:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${DIRECTUS_PORT:-8055}:8055"
     volumes:
       - ./uploads:/directus/uploads
       - ./extensions:/directus/extensions
@@ -50,9 +49,7 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
 
-      CACHE_ENABLED: "false"
       WEBSOCKETS_ENABLED: "true"
-      EXTENSIONS_AUTO_RELOAD: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LICENSE_KEY: ${LICENSE_KEY:-}
     healthcheck:

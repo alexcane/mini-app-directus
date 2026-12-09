@@ -8,22 +8,38 @@ DUMP ?= backups/$(shell date +%Y%m%d-%H%M%S).sql.gz
 
 -include .env
 
-.PHONY: help init up down restart ps logs pull update shell db-shell \
+.PHONY: help init env config up down restart ps logs pull update shell db-shell \
         snapshot schema-apply dump restore reset open
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-init: ## Create .env with random secrets (no-op if .env exists)
+init: ## Create .env with random secrets (env=prod for a server; no-op if .env exists)
 	@if [ -f .env ]; then echo ".env already exists, skipping."; exit 0; fi; \
+	case "$(env)" in local|"") ;; prod) ;; *) echo "Unknown env '$(env)' (local|prod)."; exit 1;; esac; \
 	cp .env.example .env; \
-	sed -i '' \
+	sed -i.bak \
 	  -e "s|^SECRET=.*|SECRET=$$(openssl rand -hex 32)|" \
 	  -e "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=$$(openssl rand -hex 12)|" \
 	  -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$$(openssl rand -hex 16)|" \
 	  -e "s|^DB_ROOT_PASSWORD=.*|DB_ROOT_PASSWORD=$$(openssl rand -hex 16)|" \
 	  .env; \
-	echo ".env created. Admin credentials are in .env (ADMIN_EMAIL / ADMIN_PASSWORD)."
+	if [ "$(env)" = "prod" ]; then \
+	  sed -i.bak \
+	    -e "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml:compose.prod.yaml|" \
+	    -e "s|^LOG_LEVEL=.*|LOG_LEVEL=warn|" \
+	    .env; \
+	  echo "Prod .env created. Set PUBLIC_URL and ADMIN_EMAIL in .env before 'make up'."; \
+	else \
+	  echo "Local .env created. Admin credentials are in .env (ADMIN_EMAIL / ADMIN_PASSWORD)."; \
+	fi; \
+	rm -f .env.bak
+
+env: ## Show which environment (Compose files) this .env selects
+	@echo "COMPOSE_FILE=$(COMPOSE_FILE)"
+
+config: ## Print the merged Compose config actually used
+	$(DC) config
 
 up: ## Start the stack and wait until Directus is healthy
 	$(DC) up -d --wait
@@ -75,5 +91,5 @@ reset: ## DANGER: delete containers, database volume and uploads
 	$(DC) down -v
 	find uploads -mindepth 1 ! -name .gitkeep -delete
 
-open: ## Open Directus in the browser
+open: ## Open Directus in the browser (macOS)
 	open $(PUBLIC_URL)
