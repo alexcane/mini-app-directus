@@ -100,6 +100,7 @@ Run `make` to list them all.
 | `make deploy` | Prod update in one command (see above) |
 | `make dump` / `make restore f=…` | Database backup / restore (`backups/`) |
 | `make update` | Pull images pinned in `compose.yaml` and recreate |
+| `make new name=… [port=…]` | Duplicate this project (see below) |
 | `make reset` | **Deletes** the database volume and uploads |
 
 ## Layout
@@ -118,15 +119,19 @@ backups/                # SQL dumps (git-ignored)
 ## Start a new project from this one
 
 ```bash
-git -C ~/dev/mini-app-directus archive --format=tar --prefix=mon-projet/ HEAD | tar -x -C ~/dev
-cd ~/dev/mon-projet && git init -b main
+make new name=my-app              # creates ../my-app
+make new name=my-app port=8056    # Directus on 8056, MariaDB on 3307 (to run next to this one)
+make new name=my-app dir=~/clients
+cd ../my-app && make init && make up
 ```
 
-1. In `.env.example`, change `COMPOSE_PROJECT_NAME` (it isolates containers and volumes).
-2. Local only, to run it next to another project: change `DIRECTUS_PORT`, `DB_PORT_HOST` and `PUBLIC_URL`.
-3. `make init && make up`.
+`make new` copies the **committed** files only (`git archive HEAD`: no `.env`, uploads, backups or history),
+sets `COMPOSE_PROJECT_NAME` (and the ports / `PUBLIC_URL` when `port` is given) in `.env.example`,
+renames the README title, then runs `git init` with an initial commit.
+It refuses an existing destination and warns when a port is already in use.
 
-To reuse a data model: copy `snapshots/schema.yaml` and run `make schema-apply`.
+The committed `snapshots/schema.yaml`, if any, comes along: run `make schema-apply` in the new
+project to start from the same data model, or delete it to start empty.
 
 ## Notes
 

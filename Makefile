@@ -9,7 +9,7 @@ DUMP ?= backups/$(shell date +%Y%m%d-%H%M%S).sql.gz
 -include .env
 
 .PHONY: help init env config up down restart ps logs pull update shell db-shell \
-        snapshot schema-diff schema-apply dump restore deploy reset open
+        snapshot schema-diff schema-apply dump restore deploy new reset open
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -105,6 +105,38 @@ deploy: ## Prod update: git pull, dump, new images, schema (y=1 skips the prompt
 	fi; \
 	$(MAKE) schema-apply
 	@echo "Deploy done: $(PUBLIC_URL)"
+
+new: ## Duplicate this project: make new name=my-app [port=8056] [dir=..]
+	@set -euo pipefail; \
+	name="$(name)"; port="$(port)"; dir="$(if $(dir),$(dir),$(abspath ..))"; dir="$${dir/#\~/$$HOME}"; \
+	[[ "$$name" =~ ^[a-z0-9][a-z0-9_-]*$$ ]] || { echo "Usage: make new name=my-app [port=8056] [dir=..] (name: lowercase letters, digits, - and _)"; exit 1; }; \
+	[[ -z "$$port" || "$$port" =~ ^[0-9]+$$ ]] || { echo "port must be a number."; exit 1; }; \
+	[[ -d "$$dir" ]] || { echo "Directory $$dir does not exist."; exit 1; }; \
+	dest="$$dir/$$name"; \
+	[[ ! -e "$$dest" ]] || { echo "$$dest already exists, aborting."; exit 1; }; \
+	git diff --quiet HEAD -- 2>/dev/null || echo "Note: uncommitted changes are not copied (only HEAD is)."; \
+	mkdir -p "$$dest"; \
+	git archive HEAD | tar -x -C "$$dest"; \
+	cd "$$dest"; \
+	sed -i.bak "s|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=$$name|" .env.example; \
+	if [[ -n "$$port" ]]; then \
+	  db_port=$$((port - 8055 + 3306)); \
+	  sed -i.bak \
+	    -e "s|^DIRECTUS_PORT=.*|DIRECTUS_PORT=$$port|" \
+	    -e "s|^DB_PORT_HOST=.*|DB_PORT_HOST=$$db_port|" \
+	    -e "s|^PUBLIC_URL=http://localhost:.*|PUBLIC_URL=http://localhost:$$port|" \
+	    .env.example; \
+	  for p in $$port $$db_port; do \
+	    if lsof -nP -iTCP:$$p -sTCP:LISTEN >/dev/null 2>&1; then echo "Warning: port $$p is already in use on this machine."; fi; \
+	  done; \
+	fi; \
+	rm -f .env.example.bak; \
+	sed -i.bak "1s|^# .*|# $$name|" README.md && rm -f README.md.bak; \
+	git init -q -b main; \
+	git add -A; \
+	git commit -q -m "Initial commit from $(notdir $(CURDIR)) starter"; \
+	echo "Created $$dest (COMPOSE_PROJECT_NAME=$$name$${port:+, Directus on port $$port, MariaDB on $$db_port})."; \
+	echo "Next: cd $$dest && make init && make up"
 
 reset: ## DANGER: delete containers, database volume and uploads
 	@read -p "This deletes the database and uploads of $(COMPOSE_PROJECT_NAME). Type 'yes': " ok; \
