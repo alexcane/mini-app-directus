@@ -19,7 +19,7 @@ Docker Compose reads it natively, so `make` and plain `docker compose` behave th
 
 | File | Role |
 | --- | --- |
-| `compose.yaml` | Base: services, volumes, healthchecks. **No host port.** |
+| `compose.yaml` | Base: services, pinned image versions, volumes, healthchecks. **No host port.** |
 | `compose.override.yaml` | Local: Directus on `127.0.0.1:${DIRECTUS_PORT}`, MariaDB on `127.0.0.1:${DB_PORT_HOST}`, extensions auto-reload, no cache. |
 | `compose.prod.yaml` | Prod: Directus on `127.0.0.1:${DIRECTUS_PORT}` for a host reverse proxy, MariaDB not published, cache on. |
 
@@ -55,6 +55,35 @@ With a reverse proxy running in Docker (Traefik, Caddy...), remove `ports` from
 The database is never published in prod: connect over SSH and use `make db-shell`
 or `make dump`.
 
+## Development cycle (local → prod)
+
+Rule of thumb: **the data model goes local → prod, the content goes prod → local.**
+Never restore a local dump on a live prod.
+
+| What | In git? | How it reaches prod |
+| --- | --- | --- |
+| Compose files, Makefile, extensions, image versions | yes | `make deploy` |
+| Data model (collections, fields, relations) | yes, via `make snapshot` | `make deploy` |
+| `.env` (secrets, URL) | no | `make init env=prod` on the server |
+| Database content, `uploads/` | no | once, at first go-live: `make dump` / `make restore`, rsync `uploads/` |
+| Roles, permissions, flows, settings | no (not in the schema snapshot) | recreate in prod, or Directus environment sync (`d6s sync`, same Directus version and DB vendor on both sides) |
+
+1. **Local**: change the data model in Directus, then `make snapshot` and commit `snapshots/schema.yaml`.
+2. **Push** to the remote.
+3. **Server**: `make deploy`, which:
+   - refuses to run on a non-prod `.env`, with local changes, or with the stack down;
+   - `git pull --ff-only`;
+   - `make dump` (safety backup in `backups/`);
+   - pulls the images pinned in `compose.yaml` and recreates the containers
+     (Directus runs its own migrations on startup);
+   - shows `make schema-diff`, asks for confirmation (`y=1` to skip), then `make schema-apply`.
+
+`schema-apply` aligns the database on the snapshot: a field missing from the snapshot
+is **dropped with its data**. Always read the diff.
+
+Upgrading Directus or MariaDB: bump the tag in `compose.yaml`, test locally (`make update`),
+commit, then `make deploy` on the server.
+
 ## Commands
 
 Run `make` to list them all.
@@ -67,15 +96,16 @@ Run `make` to list them all.
 | `make env` / `make config` | Active environment / merged Compose config |
 | `make logs` / `make logs s=database` | Follow logs |
 | `make shell` / `make db-shell` | Shell in Directus / MariaDB client |
-| `make snapshot` / `make schema-apply` | Export / apply the data model (`snapshots/schema.yaml`) |
+| `make snapshot` / `make schema-diff` / `make schema-apply` | Export / preview / apply the data model (`snapshots/schema.yaml`) |
+| `make deploy` | Prod update in one command (see above) |
 | `make dump` / `make restore f=…` | Database backup / restore (`backups/`) |
-| `make update` | Pull images pinned in `.env` and recreate |
+| `make update` | Pull images pinned in `compose.yaml` and recreate |
 | `make reset` | **Deletes** the database volume and uploads |
 
 ## Layout
 
 ```
-compose.yaml            # base services: database (MariaDB), directus
+compose.yaml            # base services + pinned image versions
 compose.override.yaml   # local layer
 compose.prod.yaml       # prod layer
 .env.example            # template, copied to .env by `make init`
@@ -102,5 +132,4 @@ To reuse a data model: copy `snapshots/schema.yaml` and run `make schema-apply`.
 
 - Every published port is bound to `127.0.0.1`: nothing is reachable from outside without a reverse proxy.
 - Directus 12 images no longer ship `npx`; the CLI is called with `node /directus/cli.js` (see the Makefile).
-- Upgrading: bump `DIRECTUS_VERSION` in `.env`, run `make dump`, then `make update`.
 - A `COMPOSE_FILE` exported in your shell wins over `.env`: keep it unset.

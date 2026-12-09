@@ -5,7 +5,7 @@ name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
 
 services:
   database:
-    image: mariadb:${MARIADB_VERSION:-12.3}
+    image: mariadb:12.3
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: ${DB_DATABASE}
@@ -27,7 +27,7 @@ services:
       start_period: 10s
 
   directus:
-    image: directus/directus:${DIRECTUS_VERSION:-12.7.0}
+    image: directus/directus:12.7.0
     restart: unless-stopped
     depends_on:
       database:
