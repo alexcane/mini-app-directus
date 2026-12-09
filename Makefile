@@ -75,8 +75,10 @@ snapshot: ## Export the data model to $(SNAPSHOT)
 schema-diff: ## Preview what schema-apply would change (dry run)
 	$(CLI) schema apply --dry-run /directus/$(SNAPSHOT)
 
-schema-apply: ## Apply $(SNAPSHOT) to the database
+schema-apply: ## Apply $(SNAPSHOT) to the database, then restart Directus
 	$(CLI) schema apply --yes /directus/$(SNAPSHOT)
+	@# The CLI runs in its own process: the server keeps its cached schema until restarted.
+	$(MAKE) restart
 
 dump: ## Dump the database to backups/ (gzipped)
 	@mkdir -p backups
