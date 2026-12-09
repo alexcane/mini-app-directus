@@ -9,11 +9,11 @@ services:
       MARIADB_USER: ${DB_USER}
       MARIADB_PASSWORD: ${DB_PASSWORD}
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
-    # Match MariaDB's utf8mb4 default (character_set_collations), which Directus
-    # uses when creating tables: the database and its tables share one collation.
+    # Charset only: the collation stays the server's default for utf8mb4, which is
+    # also what Directus tables get, so database and tables match on any version
+    # (uca1400_ai_ci on 11.x+, general_ci on 10.11 as on a Synology).
     command:
       - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_uca1400_ai_ci
     volumes:
       - db_data:/var/lib/mysql
     healthcheck:
