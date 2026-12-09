@@ -43,6 +43,7 @@ Run `make` to list them all.
 
 | Command | What it does |
 | --- | --- |
+| `make check [env=prod] [db=external]` | Preflight checks (see below) |
 | `make init [env=prod] [db=external]` | Create `.env` with random secrets for the chosen mode |
 | `make up` / `make down` | Start / stop (data is kept) |
 | `make restart` | Recreate Directus after editing `.env` |
@@ -56,6 +57,20 @@ Run `make` to list them all.
 | `make update` | Pull the pinned images and recreate the containers |
 | `make new name=… [port=…] [dir=…]` | Duplicate this project (see below) |
 | `make reset` | **Deletes** uploads and the containerized DB volume (an existing DB server is not touched) |
+
+## Preflight checks
+
+`make check` ([`scripts/check.sh`](../scripts/check.sh)) reads the host and the project and
+changes nothing. Run it before a first `make up`, on your machine or on the server; it exits
+with an error when something blocks.
+
+| Area | Checks |
+| --- | --- |
+| Host | `bash`, `git`, GNU `make`, `openssl`; Docker 20.10+ reachable (or permission denied: `sudo`); Compose 2.23.1+; free disk; memory for Docker; Node (optional: Directus ships its own, Node only builds extensions) |
+| Project | git repository and upstream (needed by `make deploy`); directories present and, on Linux, writable by Directus (uid 1000); `.env` present, mode, no placeholder secrets; `COMPOSE_PROJECT_NAME` not used by another project; `PUBLIC_URL`, `ADMIN_EMAIL`; ports free; Compose config valid |
+| Database | containerized: version, reachable when running. Existing server: connection as `DB_USER` (with the reason when it fails), privileges, collation, empty or not, tables not created by Directus, **same MariaDB version as local dev** |
+
+Before `make init`, give the intended mode: `make check env=prod db=external` (host checks only).
 
 ## Development cycle (local → prod)
 

@@ -31,6 +31,7 @@ Keep the generated secrets. `make env` must show `compose.db.yaml` and `compose.
 ## 3. Start
 
 ```bash
+make check           # fix anything marked ✗ (Docker, ports, .env, directory rights...)
 make up
 make schema-apply    # if snapshots/schema.yaml is committed
 ```

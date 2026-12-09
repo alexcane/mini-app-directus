@@ -16,11 +16,14 @@ DUMP := $(DUMP)
 # Containerized DB when compose.db.yaml is loaded, otherwise an existing DB server.
 DB_IN_DOCKER := $(findstring compose.db.yaml,$(COMPOSE_FILE))
 
-.PHONY: help init env config up down restart ps logs pull update shell db-shell \
+.PHONY: help check init env config up down restart ps logs pull update shell db-shell \
         db-create snapshot schema-diff schema-apply dump restore deploy new reset open
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+check: ## Preflight checks: host, project, .env, database (before .env: env=prod db=external)
+	@CHECK_ENV="$(env)" CHECK_DB="$(db)" bash scripts/check.sh
 
 init: ## Create .env with random secrets: [env=prod] [db=external] (no-op if .env exists)
 	@if [ -f .env ]; then echo ".env already exists, skipping."; exit 0; fi; \

@@ -8,6 +8,7 @@ such as a Synology.
 
 ```bash
 make init    # .env with random secrets
+make check   # preflight checks (host, ports, .env, database)
 make up      # start, wait until healthy
 make open    # http://localhost:8055 (credentials in .env)
 ```

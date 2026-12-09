@@ -81,6 +81,7 @@ If `host.docker.internal` does not answer, use the Synology LAN IP as `DB_HOST`
 Docker needs root on DSM:
 
 ```bash
+sudo make check           # host, .env, database connection and version: fix anything marked ✗
 sudo make up
 sudo make schema-apply    # if snapshots/schema.yaml is committed
 ```
@@ -139,6 +140,8 @@ cd /volume1/docker/my-app && sudo make deploy
 - Include `/volume1/docker/my-app` (`uploads/`, `backups/`, `.env`) in Hyper Backup.
 
 ## Troubleshooting
+
+`sudo make check` names most problems below with a hint.
 
 - `Host '172.x.x.x' is not allowed to connect`: the MariaDB user host does not match the Docker
   network; check step 3, or connect via the LAN IP.

@@ -35,6 +35,7 @@ Commit the change.
 
 ```bash
 make init    # .env with random secrets
+make check   # host, ports, .env: fix anything marked ✗
 make up      # waits until Directus is healthy
 make open    # http://localhost:8055
 ```
