@@ -17,7 +17,8 @@ DUMP := $(DUMP)
 DB_IN_DOCKER := $(findstring compose.db.yaml,$(COMPOSE_FILE))
 
 .PHONY: help check init env config up down restart ps logs pull update shell db-shell \
-        db-create snapshot schema-diff schema-apply dump restore deploy new reset open
+        db-create snapshot schema-diff schema-apply dump restore deploy new reset open \
+        portal-install portal-dev portal-build
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -177,3 +178,12 @@ reset: ## DANGER: delete containers, uploads and the containerized DB volume
 
 open: ## Open Directus in the browser (macOS)
 	open $(PUBLIC_URL)
+
+portal-install: ## Portal: install its dependencies (Node.js on this machine)
+	npm --prefix portal ci
+
+portal-dev: ## Portal: Vite dev server on http://localhost:5173/portal/
+	npm --prefix portal run dev
+
+portal-build: ## Portal: build into the extension's dist/ (then `make restart` in prod)
+	npm --prefix portal run build

@@ -18,6 +18,7 @@ make open    # http://localhost:8055 (credentials in .env)
 ## Documentation
 
 - [Documentation](docs/README.md): architecture, commands, local → prod cycle, database modes
+- [Portal](docs/portal.md): Vue app at `/portal` for users without Studio access
 - Guides: [Local](docs/guides/local-install.md) · [VPS](docs/guides/vps-install.md) · [Synology](docs/guides/synology-install.md)
 
 New project from this one: `make new name=my-app` (see the [documentation](docs/README.md#start-a-new-project-from-this-one)).

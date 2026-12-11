@@ -7,6 +7,7 @@ Reference for the starter. For step-by-step installs, see the guides:
 | [Local install](guides/local-install.md) | Development on your machine (containerized MariaDB) |
 | [VPS install](guides/vps-install.md) | Production on a VPS, MariaDB in a container |
 | [Synology install](guides/synology-install.md) | Production on a client's Synology, using its MariaDB 10 package |
+| [Portal](guides/portal.md) | Expose collections to users without Studio access, at `/portal` |
 
 The usual path is **local → prod**: develop locally, push to a git remote, clone on the server,
 then update the server with `make deploy`.

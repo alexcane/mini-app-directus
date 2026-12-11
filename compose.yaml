@@ -38,6 +38,12 @@ services:
       WEBSOCKETS_ENABLED: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LICENSE_KEY: ${LICENSE_KEY:-}
+
+      # Portal (extensions/directus-extension-portal, docs/portal.md).
+      PORTAL_TITLE: ${PORTAL_TITLE:-}
+      PORTAL_STUDIO_LINK: ${PORTAL_STUDIO_LINK:-true}
+      PASSWORD_RESET_URL_ALLOW_LIST: ${PUBLIC_URL}/portal/reset
+      USER_INVITE_URL_ALLOW_LIST: ${PUBLIC_URL}/portal/invite
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8055/server/ping || exit 1"]
       interval: 10s
