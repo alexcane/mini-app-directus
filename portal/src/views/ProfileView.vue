@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { customEndpoint } from '@directus/sdk';
 import { directus, errorMessage } from '../lib/directus.js';
 import { session, avatarUrl } from '../lib/session.js';
@@ -18,9 +18,10 @@ async function resizeAvatar(file) {
 }
 
 const form = reactive({ first_name: '', last_name: '', email: '', location: '', title: '' });
-let initial = {};
+const initial = reactive({});
 const password = ref('');
 const confirm = ref('');
+const currentPassword = ref('');
 const avatar = ref(null); // file id
 const avatarPreview = ref(null); // object URL of a file picked but not saved yet
 const avatarFile = ref(null);
@@ -29,12 +30,14 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const saved = ref(false);
+// The server asks for the current password before changing the email or the password.
+const needsCurrentPassword = computed(() => Boolean(password.value) || (!loading.value && form.email !== (initial.email ?? '')));
 
 onMounted(async () => {
 	try {
 		const user = await me();
 		for (const key of Object.keys(form)) form[key] = user[key] ?? '';
-		initial = { ...form };
+		Object.assign(initial, form);
 		avatar.value = user.avatar ?? null;
 	} catch (err) {
 		error.value = errorMessage(err);
@@ -69,23 +72,25 @@ async function save() {
 		// Only what changed: Directus logs out the user's other sessions when the email changes.
 		const payload = Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== (initial[k] ?? '')));
 		if (password.value) payload.password = password.value;
+		if (needsCurrentPassword.value) payload.current_password = currentPassword.value;
 		if (!avatarFile.value && !avatar.value) payload.avatar = null;
 		let user = await me('PATCH', payload);
 
 		if (avatarFile.value) {
 			const data = await resizeAvatar(avatarFile.value);
 			user = await directus.request(
-				customEndpoint({ path: '/portal/api/me/avatar', method: 'POST', body: JSON.stringify({ name: avatarFile.value.name, type: 'image/jpeg', data }) }),
+				customEndpoint({ path: '/portal/api/me/avatar', method: 'POST', body: JSON.stringify({ name: avatarFile.value.name, data }) }),
 			);
 		}
 		Object.assign(session.user, user);
 		for (const key of Object.keys(form)) form[key] = user[key] ?? '';
-		initial = { ...form };
+		Object.assign(initial, form);
 		avatar.value = user.avatar ?? null;
 		avatarFile.value = null;
 		avatarPreview.value = null;
 		password.value = '';
 		confirm.value = '';
+		currentPassword.value = '';
 		saved.value = true;
 	} catch (err) {
 		error.value = errorMessage(err);
@@ -145,6 +150,10 @@ const currentAvatar = () => avatarPreview.value || (!avatarFailed.value && avata
 			<label class="field span-1">
 				<span>Confirmation</span>
 				<input v-model="confirm" type="password" autocomplete="new-password" minlength="8" :required="Boolean(password)" />
+			</label>
+			<label v-if="needsCurrentPassword" class="field span-2">
+				<span>Mot de passe actuel</span>
+				<input v-model="currentPassword" type="password" autocomplete="current-password" required placeholder="Requis pour changer l’email ou le mot de passe" />
 			</label>
 		</div>
 

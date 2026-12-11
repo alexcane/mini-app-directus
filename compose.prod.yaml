@@ -15,3 +15,14 @@ services:
       CACHE_STORE: memory
       CACHE_AUTO_PURGE: "true"
       EXTENSIONS_AUTO_RELOAD: "false"
+
+      # Security (docs/portal.md). Prod is served over HTTPS: cookies only sent over HTTPS.
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      REFRESH_TOKEN_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      # Per IP, on every route (default 50 requests / second): slows down login brute force.
+      RATE_LIMITER_ENABLED: ${RATE_LIMITER_ENABLED:-true}
+      RATE_LIMITER_STORE: memory
+      RATE_LIMITER_POINTS: ${RATE_LIMITER_POINTS:-50}
+      RATE_LIMITER_DURATION: ${RATE_LIMITER_DURATION:-1}
+      # Caps outgoing emails (password reset spam): 60 per minute.
+      RATE_LIMITER_EMAIL_ENABLED: "true"

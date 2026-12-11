@@ -1,4 +1,4 @@
-import{A as e,F as t,G as n,I as r,J as i,L as a,M as o,P as s,W as c,a as l,j as u,k as d,n as f,q as p,r as m,z as h}from"./index-DG5tOKR5.js";var g={key:1,class:`dots-bg dots-static`,"aria-hidden":`true`},_=`attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`,v=`
+import{A as e,F as t,G as n,I as r,J as i,L as a,M as o,P as s,W as c,a as l,j as u,k as d,n as f,q as p,r as m,z as h}from"./index-BljUT8tn.js";var g={key:1,class:`dots-bg dots-static`,"aria-hidden":`true`},_=`attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`,v=`
 precision highp float;
 uniform vec2 res;
 uniform float time;

@@ -41,7 +41,11 @@ only users with App Access or Admin Access count).
 - "Mon profil" (avatar and name in the menu footer): first and last name, email, location,
   title, avatar (resized to 256 px in the browser) and password. Served by the endpoint
   (`/portal/api/me`, `/portal/api/me/avatar`) for the signed-in user only, with a fixed list of
-  fields, so it needs no permission in the role's policies.
+  fields, so it needs no permission in the role's policies. Changing the email or the password
+  asks for the current password. The avatar must really be a JPEG, PNG or WebP (type read from
+  the file, rejected if it doesn't decode), at most 700 KB, 10 uploads per 10 min per user; the
+  previous avatar file is deleted. Avatars are only served as JPEG / PNG / WebP (an SVG set from
+  the Studio is not shown), with `nosniff` and a sandbox CSP.
 
 Supported field types: text, email (field name contains `email`), textarea / rich text / markdown
 (plain textarea), integer, decimal, date, datetime, time, boolean, dropdown, radio, multiple
@@ -85,5 +89,8 @@ After a build in prod, `make restart` (extensions auto-reload is off there).
 ## Watch out
 
 - A user whose role grants App Access uses a seat even if they only use the portal.
-- Turn on the rate limiter in prod to protect `/auth/login` (`RATE_LIMITER_ENABLED=true`).
+- `compose.prod.yaml` turns on the rate limiter (`RATE_LIMITER_ENABLED`, per IP, all routes), the
+  email rate limiter and secure session cookies (`SESSION_COOKIE_SECURE`): prod must be served over
+  HTTPS, or set `SESSION_COOKIE_SECURE=false` in `.env`. Failed logins also suspend a user after
+  Settings > Login attempts (25 by default).
 - `PUBLIC_URL` must match the URL users open, or reset and invite links break.

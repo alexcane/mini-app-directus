@@ -15,7 +15,24 @@ const GROUP = 'portal';
 const PROFILE_READ = ['id', 'first_name', 'last_name', 'email', 'avatar', 'location', 'title'];
 const PROFILE_WRITE = ['first_name', 'last_name', 'email', 'location', 'title', 'password'];
 const AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+// Under MAX_PAYLOAD_SIZE (1mb by default) once base64-encoded: the app sends a few dozen KB.
+const AVATAR_MAX_BYTES = 700 * 1024;
+// Per user and per window: avatar uploads (so nobody fills the disk) and current-password checks.
+const AVATAR_RATE = { max: 10, windowMs: 10 * 60 * 1000 };
+const PASSWORD_RATE = { max: 10, windowMs: 10 * 60 * 1000 };
+// Changing these needs the current password (like a stolen session can't take over the account).
+const PROFILE_SENSITIVE = ['email', 'password'];
+const TEXT_MAX = 255;
+
+// The image type, read from the file's first bytes (never trust the type the client sends).
+function sniffImage(buffer) {
+	if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+	if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+	if (buffer.length >= 12 && buffer.toString('latin1', 0, 4) === 'RIFF' && buffer.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+	return null;
+}
+
+const badRequest = (res, message) => res.status(400).json({ errors: [{ message, extensions: { code: 'INVALID_PAYLOAD' } }] });
 
 // Studio module bar used when the project never customized it (Directus 12 defaults).
 const DEFAULT_MODULE_BAR = [
@@ -175,6 +192,18 @@ export default {
 			}
 		});
 
+		// In memory, per Directus instance: enough against one signed-in user hammering a route.
+		const hits = new Map();
+		function rateLimited(scope, userId, { max, windowMs }) {
+			const key = `${scope}:${userId}`;
+			const now = Date.now();
+			const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
+			const limited = recent.length >= max;
+			hits.set(key, limited ? recent : [...recent, now]);
+			return limited;
+		}
+		const tooMany = (res) => res.status(429).json({ errors: [{ message: 'Too many attempts, try again later.', extensions: { code: 'REQUESTS_EXCEEDED' } }] });
+
 		// --- Own profile ------------------------------------------------------------------------
 		// Elevated copy of the user's own accountability: no permission check, but Directus still knows
 		// the session, so changing the email or password logs out the user's other sessions, not this one.
@@ -202,37 +231,86 @@ export default {
 				const body = req.body || {};
 				const data = Object.fromEntries(PROFILE_WRITE.filter((k) => k in body).map((k) => [k, body[k]]));
 				if (!data.password) delete data.password;
+				for (const [key, value] of Object.entries(data)) {
+					if (value === null && key !== 'email') continue;
+					if (typeof value !== 'string' || value.length > TEXT_MAX) return badRequest(res, `Invalid value for ${key}.`);
+				}
+
+				const userId = req.accountability.user;
+				const service = await users(req);
+				const before = await service.readOne(userId, { fields: ['email', 'avatar'] });
+				if ('email' in data && data.email === before.email) delete data.email;
+				if (PROFILE_SENSITIVE.some((k) => k in data)) {
+					if (rateLimited('password', userId, PASSWORD_RATE)) return tooMany(res);
+					if (typeof body.current_password !== 'string' || !body.current_password) {
+						return res.status(400).json({ errors: [{ message: 'Current password required.', extensions: { code: 'CURRENT_PASSWORD_REQUIRED' } }] });
+					}
+					await new services.AuthenticationService({ schema: await getSchema(), knex: database, accountability: req.accountability })
+						.verifyPassword(userId, body.current_password)
+						.catch(() => {
+							throw Object.assign(new Error('Wrong current password.'), { status: 400, code: 'INVALID_CURRENT_PASSWORD' });
+						});
+				}
+
 				// The avatar is only set through POST /api/me/avatar; here it can only be removed.
 				if (body.avatar === null) data.avatar = null;
-				const service = await users(req);
-				await service.updateOne(req.accountability.user, data);
-				res.json({ data: withStudio(req, await service.readOne(req.accountability.user, { fields: PROFILE_READ })) });
+				await service.updateOne(userId, data);
+				if (data.avatar === null) await deleteAvatarFile(before.avatar, userId);
+				res.json({ data: withStudio(req, await service.readOne(userId, { fields: PROFILE_READ })) });
 			} catch (err) {
 				fail(res, err, 'save the profile');
 			}
 		});
 
-		// Body: { name, type, data } with data in base64 (the app sends a small resized image).
+		// Avatar files the portal uploaded for this user: the only ones it deletes when they're replaced.
+		async function deleteAvatarFile(fileId, userId) {
+			if (!fileId) return;
+			try {
+				const files = new services.FilesService({ schema: await getSchema(), knex: database });
+				const file = await files.readOne(fileId, { fields: ['uploaded_by', 'title'] }).catch(() => null);
+				if (file?.uploaded_by === userId && file.title === 'Avatar') await files.deleteOne(fileId);
+			} catch (err) {
+				logger.warn(err, `[portal] could not delete the old avatar ${fileId}`);
+			}
+		}
+
+		// Body: { name, data } with data in base64 (the app sends a small resized image). The type is
+		// read from the bytes, the file must decode as an image, and the previous avatar is deleted.
 		router.post('/api/me/avatar', requireUser, async (req, res) => {
 			try {
-				const { name, type, data } = req.body || {};
-				const ext = AVATAR_TYPES[type];
+				const userId = req.accountability.user;
+				if (rateLimited('avatar', userId, AVATAR_RATE)) return tooMany(res);
+
+				const { name, data } = req.body || {};
 				const buffer = typeof data === 'string' ? Buffer.from(data, 'base64') : null;
-				if (!ext || !buffer?.length) return res.status(400).json({ errors: [{ message: 'Unsupported image.' }] });
-				if (buffer.length > AVATAR_MAX_BYTES) return res.status(400).json({ errors: [{ message: 'Image too large.' }] });
+				if (!buffer?.length) return badRequest(res, 'Unsupported image.');
+				if (buffer.length > AVATAR_MAX_BYTES) return badRequest(res, 'Image too large.');
+				const type = sniffImage(buffer);
+				if (!type) return badRequest(res, 'Unsupported image.');
 
 				const schema = await getSchema();
+				const files = new services.FilesService({ schema, knex: database });
 				const storage = String(env.STORAGE_LOCATIONS || 'local').split(',')[0].trim();
-				const id = await new services.FilesService({ schema, knex: database }).uploadOne(Readable.from(buffer), {
+				const base = String(name || 'avatar').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 100) || 'avatar';
+				const id = await files.uploadOne(Readable.from(buffer), {
 					storage,
 					type,
-					filename_download: `${String(name || 'avatar').replace(/\.[^.]+$/, '')}.${ext}`,
+					filename_download: `${base}.${AVATAR_TYPES[type]}`,
 					title: 'Avatar',
-					uploaded_by: req.accountability.user,
+					uploaded_by: userId,
 				});
+				// Directus reads the size of real images: none means the bytes aren't a valid image.
+				const stored = await files.readOne(id, { fields: ['width', 'height'] });
+				if (!stored?.width || !stored?.height) {
+					await files.deleteOne(id);
+					return badRequest(res, 'Unsupported image.');
+				}
+
 				const service = await users(req);
-				await service.updateOne(req.accountability.user, { avatar: id });
-				res.json({ data: withStudio(req, await service.readOne(req.accountability.user, { fields: PROFILE_READ })) });
+				const before = await service.readOne(userId, { fields: ['avatar'] });
+				await service.updateOne(userId, { avatar: id });
+				await deleteAvatarFile(before.avatar, userId);
+				res.json({ data: withStudio(req, await service.readOne(userId, { fields: PROFILE_READ })) });
 			} catch (err) {
 				fail(res, err, 'save the avatar');
 			}
@@ -250,8 +328,15 @@ export default {
 			const schema = await getSchema();
 			const user = await (await users()).readOne(userId, { fields: ['avatar'] });
 			if (!user?.avatar) return res.sendStatus(404);
+			const files = new services.FilesService({ schema, knex: database });
+			const meta = await files.readOne(user.avatar, { fields: ['type'] }).catch(() => null);
+			// Only raster images: an SVG set from the Studio would run on this origin if opened directly.
+			if (!AVATAR_TYPES[meta?.type]) return res.sendStatus(404);
 			const { stream, file } = await new services.AssetsService({ schema, knex: database }).getAsset(user.avatar, { transformationParams: {} });
-			res.set('Content-Type', file.type || 'application/octet-stream');
+			res.set('Content-Type', file.type);
+			res.set('X-Content-Type-Options', 'nosniff');
+			res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+			res.set('Content-Disposition', 'inline');
 			res.set('Cache-Control', 'private, max-age=300');
 			stream.on('error', () => res.destroy());
 			stream.pipe(res);
@@ -271,7 +356,13 @@ export default {
 				return res.status(503).type('text/plain').send('Portal not built: run `make portal-build`.');
 			}
 
-			const requested = path.resolve(DIST, '.' + decodeURIComponent(req.path));
+			let decoded;
+			try {
+				decoded = decodeURIComponent(req.path);
+			} catch {
+				return res.sendStatus(404);
+			}
+			const requested = path.resolve(DIST, '.' + decoded);
 			if (!requested.startsWith(DIST + path.sep) && requested !== DIST) return res.sendStatus(404);
 
 			if (req.path !== '/' && fs.existsSync(requested) && fs.statSync(requested).isFile()) {
